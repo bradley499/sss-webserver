@@ -1,4 +1,4 @@
-# sss-webserver
+# SSS Webserver
 
 A simple, easy-to-use embedded HTTP and HTTPS webserver that determines file MIME types and serves a directory. The server runs on a background thread and lives for as long as it remains in scope.
 
@@ -31,3 +31,6 @@ sss::webserver::Server server("/path/to/directory", 8080, "127.0.0.1");
 // HTTPS
 sss::webserver::Server secure_server("/path/to/directory", 8443, "127.0.0.1", "cert.pem", "key.pem");
 ```
+
+### Notice
+This library is a lightweight, embedded static file server for: local, internal, or controlled network environments. It is not a general-purpose, public-facing internet web server; if you need external access, use external systems to protect against resource and attack vectors.

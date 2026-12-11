@@ -153,6 +153,19 @@ namespace
     }
 
     /**
+     * @brief Remove the query component from an HTTP request target.
+     * @param target Raw HTTP request target string.
+     * @returns Target path slice without the query string.
+     */
+    [[nodiscard]] std::string_view strip_query_string(std::string_view const target) noexcept
+    {
+        auto const query_position = target.find('?');
+        if (query_position != std::string_view::npos)
+            return target.substr(0, query_position);
+        return target;
+    }
+
+    /**
      * @brief Check whether an incoming request contains prohibited null bytes.
      * @param request Received HTTP request structure.
      * @returns True if null bytes or percent-encoded null bytes exist.
@@ -347,7 +360,7 @@ namespace sss::webserver
                     return httplib::Server::HandlerResponse::Handled;
                 }
 
-                if (is_insecure_path(request.path) || is_insecure_path(request.target))
+                if (is_insecure_path(request.path) || is_insecure_path(strip_query_string(request.target)))
                 {
                     response.status = httplib::StatusCode::Forbidden_403;
                     response.set_content("Forbidden", "text/plain");
@@ -365,7 +378,14 @@ namespace sss::webserver
         this->m_worker_thread = std::thread(
             [this]()
             {
-                this->m_server->listen_after_bind();
+                try
+                {
+                    this->m_server->listen_after_bind();
+                }
+                catch (...)
+                {
+                }
+                this->m_server->decommission();
             });
 
         this->m_server->wait_until_ready();
