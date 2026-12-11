@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -60,6 +61,22 @@ namespace
     }
 
     /**
+     * @brief Parse a port number string and reject trailing characters.
+     * @param port_text Input string containing the port number.
+     * @returns Parsed integer port number.
+     * @throws std::invalid_argument If the string contains non-numeric characters.
+     * @throws std::out_of_range If the value exceeds integer bounds.
+     */
+    [[nodiscard]] int parse_port(std::string const &port_text)
+    {
+        size_t parsed_length = 0;
+        int const parsed_port = std::stoi(port_text, &parsed_length);
+        if (parsed_length != port_text.size())
+            throw std::invalid_argument("Invalid port");
+        return parsed_port;
+    }
+
+    /**
      * @brief Parse command line parameters into configuration state.
      * @param argument_count Number of arguments from the operating system.
      * @param argument_values Array of null-terminated argument strings.
@@ -99,7 +116,7 @@ namespace
                         }
                         try
                         {
-                            server_port = std::stoi(argument_values[argument_index]);
+                            server_port = parse_port(argument_values[argument_index]);
                         }
                         catch (std::exception const &)
                         {
@@ -169,7 +186,7 @@ namespace
                                 {
                                     try
                                     {
-                                        server_port = std::stoi(value);
+                                        server_port = parse_port(value);
                                     }
                                     catch (std::exception const &)
                                     {

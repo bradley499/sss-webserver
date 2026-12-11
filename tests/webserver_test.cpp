@@ -405,6 +405,11 @@ TEST_F(TemporaryDirectoryFixture, ServesStaticAssets)
     auto const missing_response = client.Get("/missing.html");
     ASSERT_TRUE(missing_response);
     EXPECT_EQ(missing_response->status, httplib::StatusCode::NotFound_404);
+
+    auto const query_response = client.Get("/index.html?next=/.well-known&back=../home");
+    ASSERT_TRUE(query_response);
+    EXPECT_EQ(query_response->status, httplib::StatusCode::OK_200);
+    EXPECT_EQ(query_response->body, "<h1>Hello World</h1>");
 }
 
 TEST_F(TemporaryDirectoryFixture, ServesStaticAssetsOverHttps)
