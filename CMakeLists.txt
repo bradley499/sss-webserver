@@ -7,7 +7,7 @@ endif()
 set(PROJECT_NAME sss-webserver)
 project(${PROJECT_NAME}
         LANGUAGES CXX
-        VERSION 0.4.0
+        VERSION 0.5.0
         DESCRIPTION "A lightweight embedded HTTP/HTTPS webserver")
 
 include(GNUInstallDirs)
@@ -26,6 +26,11 @@ find_package(Threads REQUIRED)
 find_package(OpenSSL REQUIRED)
 find_library(CPPHTTPLIB_LIBRARY NAMES cpp-httplib httplib REQUIRED)
 find_path(CPPHTTPLIB_INCLUDE_DIR NAMES httplib.h REQUIRED)
+
+add_library(cpp-httplib::cpp-httplib UNKNOWN IMPORTED)
+set_target_properties(cpp-httplib::cpp-httplib PROPERTIES
+    IMPORTED_LOCATION "${CPPHTTPLIB_LIBRARY}"
+)
 
 set(SOURCES src/mime_registry.cpp
             src/webserver.cpp)
@@ -82,16 +87,12 @@ target_link_libraries(${LIBRARY_NAME} PRIVATE
     Threads::Threads
     OpenSSL::SSL
     OpenSSL::Crypto
-    ${CPPHTTPLIB_LIBRARY}
+    cpp-httplib::cpp-httplib
 )
 
 target_compile_definitions(${LIBRARY_NAME} PRIVATE CPPHTTPLIB_OPENSSL_SUPPORT)
 target_compile_features(${LIBRARY_NAME} PUBLIC cxx_std_17)
 target_compile_options(${LIBRARY_NAME} PRIVATE -Wall -Wextra -Wpedantic -Wold-style-cast -Werror)
-
-if (SSS_WEBSERVER_BUILD_AS_SHARED_LIBRARY AND SSS_WEBSERVER_BUILD_AS_STATIC_LIBRARY)
-    message(FATAL_ERROR "${PROJECT_NAME}: Enable either SSS_WEBSERVER_BUILD_AS_SHARED_LIBRARY or SSS_WEBSERVER_BUILD_AS_STATIC_LIBRARY, not both")
-endif()
 
 if (SSS_WEBSERVER_BUILD_EXECUTABLE)
     message("   Building ${PROJECT_NAME} as an executable (as well)")
@@ -130,7 +131,7 @@ install(EXPORT SSS_WEBSERVER_TARGETS
 
 if (SSS_WEBSERVER_BUILD_AS_STATIC_LIBRARY)
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}Config.cmake"
-         "include(CMakeFindDependencyMacro)\nfind_dependency(Threads)\nfind_dependency(OpenSSL)\ninclude(\"\${CMAKE_CURRENT_LIST_DIR}/${PROJECT_NAME}Targets.cmake\")\n")
+         "include(CMakeFindDependencyMacro)\nfind_dependency(Threads)\nfind_dependency(OpenSSL)\nif (NOT TARGET cpp-httplib::cpp-httplib)\n    find_library(SSS_WEBSERVER_CPPHTTPLIB_LIBRARY NAMES cpp-httplib httplib REQUIRED)\n    add_library(cpp-httplib::cpp-httplib UNKNOWN IMPORTED)\n    set_target_properties(cpp-httplib::cpp-httplib PROPERTIES IMPORTED_LOCATION \"\${SSS_WEBSERVER_CPPHTTPLIB_LIBRARY}\")\nendif()\ninclude(\"\${CMAKE_CURRENT_LIST_DIR}/${PROJECT_NAME}Targets.cmake\")\n")
 else()
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}Config.cmake"
          "include(\"\${CMAKE_CURRENT_LIST_DIR}/${PROJECT_NAME}Targets.cmake\")\n")
@@ -159,11 +160,15 @@ if (SSS_WEBSERVER_BUILD_TESTS)
     )
     target_compile_definitions(webserver_test PRIVATE
         CPPHTTPLIB_OPENSSL_SUPPORT
-        CLI_BIN_PATH="$<TARGET_FILE:${EXECUTABLE_NAME}>"
     )
+    if (SSS_WEBSERVER_BUILD_EXECUTABLE)
+        target_compile_definitions(webserver_test PRIVATE
+            CLI_BIN_PATH="$<TARGET_FILE:${EXECUTABLE_NAME}>"
+        )
+    endif()
     target_link_libraries(webserver_test PRIVATE
         ${LIBRARY_NAME}
-        ${CPPHTTPLIB_LIBRARY}
+        cpp-httplib::cpp-httplib
         OpenSSL::SSL
         OpenSSL::Crypto
         GTest::gtest_main

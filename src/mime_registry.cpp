@@ -1,6 +1,5 @@
 #include "mime_registry.hpp"
 
-#include <algorithm>
 #include <cctype>
 #include <filesystem>
 #include <fstream>

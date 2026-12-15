@@ -23,13 +23,20 @@ sss-webserver -c cert.pem -k key.pem /path/to/directory
 #include <sss/webserver.hpp>
 
 // HTTP (default port 8080 on 127.0.0.1)
-sss::webserver::Server server("/path/to/directory");
+sss::webserver::Webserver server("/path/to/directory");
 
 // HTTP with custom port and host
-sss::webserver::Server server("/path/to/directory", 8080, "127.0.0.1");
+sss::webserver::Webserver server("/path/to/directory", 8080, "127.0.0.1");
 
 // HTTPS
-sss::webserver::Server secure_server("/path/to/directory", 8443, "127.0.0.1", "cert.pem", "key.pem");
+sss::webserver::Webserver secure_server("/path/to/directory", 8443, "127.0.0.1", "cert.pem", "key.pem");
+
+// Custom fallback endpoints (files on disk always take priority over callbacks)
+std::vector<sss::webserver::Endpoint> endpoints = {
+    {"/example/1", "application/json", json_callback},
+    {"/example/2", "text/plain", text_callback},
+};
+sss::webserver::Webserver server("/path/to/directory", endpoints, 8080, "127.0.0.1");
 ```
 
 ### Notice
