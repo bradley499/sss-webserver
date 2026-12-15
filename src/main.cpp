@@ -253,7 +253,7 @@ int main(int const argument_count, char const *argument_values[])
             return EXIT_FAILURE;
         }
 
-        sss::webserver::Server const server(root_directory, server_port, server_host, certificate_path, private_key_path);
+        sss::webserver::Webserver const server(root_directory, server_port, server_host, certificate_path, private_key_path);
 
         bool const is_https = !certificate_path.empty() && !private_key_path.empty();
         if (is_https)

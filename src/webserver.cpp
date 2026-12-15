@@ -4,7 +4,6 @@
 
 #include "sss/webserver.hpp"
 
-#include <algorithm>
 #include <cctype>
 #include <filesystem>
 #include <memory>
@@ -12,6 +11,9 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 #include <httplib.h>
 #include <openssl/err.h>
@@ -295,6 +297,37 @@ namespace
     }
 
     /**
+     * @brief Minimum printable ASCII character code.
+     */
+    constexpr unsigned char MINIMUM_PRINTABLE_ASCII = 0x20;
+
+    /**
+     * @brief Maximum non-printable or space ASCII code disallowed in endpoint paths.
+     */
+    constexpr unsigned char MAXIMUM_DISALLOWED_PATH_ASCII = 0x20;
+
+    /**
+     * @brief ASCII DEL control character code.
+     */
+    constexpr unsigned char DELETE_CONTROL_ASCII = 0x7F;
+
+    /**
+     * @brief Validated runtime entry for a custom fallback endpoint.
+     */
+    struct CustomEndpointHandler
+    {
+        /**
+         * @brief Validated MIME content type for HTTP responses.
+         */
+        std::string mime_type;
+
+        /**
+         * @brief Callback function generating the HTTP response body.
+         */
+        sss::webserver::EndpointCallback callback;
+    };
+
+    /**
      * @brief Generate default security and identification headers for HTTP responses.
      * @param is_secure Flag indicating if connection is secured with TLS encryption.
      * @returns Headers map containing security and identification key-value pairs.
@@ -306,40 +339,145 @@ namespace
             headers.emplace("Strict-Transport-Security", "max-age=3600; includeSubDomains");
         return headers;
     }
+
+    /**
+     * @brief Normalize and validate a custom endpoint request path.
+     * @param endpoint_path Caller-supplied endpoint path.
+     * @returns Normalized path starting with a forward slash.
+     * @throws std::invalid_argument If the path is empty, contains disallowed characters, or is insecure.
+     */
+    [[nodiscard]] std::string normalize_and_validate_endpoint_path(std::string const &endpoint_path)
+    {
+        if (endpoint_path.empty())
+            throw std::invalid_argument("Custom endpoint path must not be empty");
+
+        std::string normalized_path = (endpoint_path.front() == '/') ? endpoint_path : ("/" + endpoint_path);
+
+        if (normalized_path.find("%00") != std::string::npos)
+            throw std::invalid_argument("Custom endpoint path contains null byte sequence: " + endpoint_path);
+
+        for (char const character : normalized_path)
+        {
+            unsigned char const byte_value = static_cast<unsigned char>(character);
+            if (byte_value <= MAXIMUM_DISALLOWED_PATH_ASCII || byte_value == DELETE_CONTROL_ASCII)
+                throw std::invalid_argument("Custom endpoint path contains control or whitespace character: " + endpoint_path);
+            if (character == '?' || character == '#')
+                throw std::invalid_argument("Custom endpoint path must not contain query or fragment delimiters: " + endpoint_path);
+        }
+
+        if (is_insecure_path(normalized_path))
+            throw std::invalid_argument("Custom endpoint path contains forbidden segments: " + endpoint_path);
+
+        return normalized_path;
+    }
+
+    /**
+     * @brief Validate that a custom endpoint MIME type is non-empty and free of control characters.
+     * @param mime_type Caller-supplied MIME type string.
+     * @param normalized_path Normalized endpoint path for error reporting.
+     * @throws std::invalid_argument If the MIME type is empty or contains control characters.
+     */
+    void validate_endpoint_mime_type(std::string const &mime_type, std::string const &normalized_path)
+    {
+        if (mime_type.empty())
+            throw std::invalid_argument("Custom endpoint MIME type must not be empty: " + normalized_path);
+
+        for (char const character : mime_type)
+        {
+            unsigned char const byte_value = static_cast<unsigned char>(character);
+            if (byte_value < MINIMUM_PRINTABLE_ASCII || byte_value == DELETE_CONTROL_ASCII)
+                throw std::invalid_argument("Custom endpoint MIME type contains control character: " + normalized_path);
+        }
+    }
+
+    /**
+     * @brief Validate custom endpoint entries and index them by normalized request path.
+     * @param endpoints Caller-supplied endpoint configuration list.
+     * @returns Lookup map keyed by normalized endpoint path.
+     * @throws std::invalid_argument If any endpoint path, callback, or MIME type is invalid or duplicated.
+     */
+    [[nodiscard]] std::unordered_map<std::string, CustomEndpointHandler> build_custom_endpoint_map(std::vector<sss::webserver::Endpoint> const &endpoints)
+    {
+        std::unordered_map<std::string, CustomEndpointHandler> endpoint_map;
+        for (auto const &endpoint : endpoints)
+        {
+            std::string const normalized_path = normalize_and_validate_endpoint_path(endpoint.path);
+            if (!endpoint.callback)
+                throw std::invalid_argument("Custom endpoint callback must not be empty: " + normalized_path);
+            validate_endpoint_mime_type(endpoint.mime_type, normalized_path);
+
+            auto const insert_result = endpoint_map.emplace(normalized_path, CustomEndpointHandler{endpoint.mime_type, endpoint.callback});
+            if (!insert_result.second)
+                throw std::invalid_argument("Duplicate custom endpoint path: " + normalized_path);
+        }
+        return endpoint_map;
+    }
 } // namespace
 
 namespace sss::webserver
 {
-    Server::Server(std::filesystem::path const &root_directory, int const port, std::string const &host, std::filesystem::path const &certificate_path, std::filesystem::path const &private_key_path)
-        : m_server(create_server_instance(certificate_path, private_key_path)),
-          m_worker_thread()
+    /**
+     * @brief Internal state container holding the httplib server and worker thread.
+     */
+    class Webserver::Internal final
+    {
+    public:
+        /**
+         * @brief Construct the internal state container with an allocated httplib server.
+         * @param server Allocated httplib server instance.
+         */
+        explicit Internal(std::unique_ptr<httplib::Server> server)
+            : m_server(std::move(server)),
+              m_worker_thread()
+        {
+        }
+
+        /**
+         * @brief Underlying httplib server instance.
+         */
+        std::unique_ptr<httplib::Server> m_server;
+
+        /**
+         * @brief Background accept loop worker thread.
+         */
+        std::thread m_worker_thread;
+    };
+
+    Webserver::Webserver(std::filesystem::path const &root_directory, std::vector<Endpoint> const &endpoints, int const port, std::string const &host)
+        : Webserver(root_directory, port, host, {}, {}, endpoints)
+    {
+    }
+
+    Webserver::Webserver(std::filesystem::path const &root_directory, int const port, std::string const &host, std::filesystem::path const &certificate_path, std::filesystem::path const &private_key_path, std::vector<Endpoint> const &endpoints)
+        : m_internal(std::make_unique<Internal>(create_server_instance(certificate_path, private_key_path)))
     {
         std::string const root_path = resolve_root_path(root_directory);
         uint16_t const valid_port = validate_port(port);
         std::string const bind_host = normalize_bind_host(host);
+        auto custom_endpoints = build_custom_endpoint_map(endpoints);
 
-        this->m_server->new_task_queue = []()
+        this->m_internal->m_server->new_task_queue = []()
         {
             return new httplib::ThreadPool(MAXIMUM_WORKER_THREADS);
         };
 
-        this->m_server->set_socket_options(
+        this->m_internal->m_server->set_socket_options(
             [](auto const socket_descriptor)
             {
                 int const socket_option = ENABLE_SOCKET_OPTION;
                 setsockopt(socket_descriptor, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<void const *>(&socket_option), sizeof(socket_option));
             });
 
-        this->m_server->set_read_timeout(READ_TIMEOUT_SECONDS, TIMEOUT_MICROSECONDS);
-        this->m_server->set_write_timeout(WRITE_TIMEOUT_SECONDS, TIMEOUT_MICROSECONDS);
+        this->m_internal->m_server->set_read_timeout(READ_TIMEOUT_SECONDS, TIMEOUT_MICROSECONDS);
+        this->m_internal->m_server->set_write_timeout(WRITE_TIMEOUT_SECONDS, TIMEOUT_MICROSECONDS);
 
         for (auto const &[extension, mime_type] : get_system_mime_types())
-            this->m_server->set_file_extension_and_mimetype_mapping(extension, mime_type);
+            this->m_internal->m_server->set_file_extension_and_mimetype_mapping(extension, mime_type);
 
         bool const is_secure = (!certificate_path.empty() && !private_key_path.empty());
         httplib::Headers const default_headers = create_default_headers(is_secure);
 
-        this->m_server->set_pre_routing_handler(
+        this->m_internal->m_server->set_pre_routing_handler(
             [default_headers](httplib::Request const &request, httplib::Response &response)
             {
                 for (auto const &[header_name, header_value] : default_headers)
@@ -370,44 +508,72 @@ namespace sss::webserver
                 return httplib::Server::HandlerResponse::Unhandled;
             });
 
-        this->m_server->set_mount_point("/", root_path, default_headers);
+        this->m_internal->m_server->set_mount_point("/", root_path, default_headers);
 
-        if (!this->m_server->bind_to_port(bind_host, valid_port))
+        if (!custom_endpoints.empty())
+        {
+            this->m_internal->m_server->Get(R"(.*)",
+                                            [custom_endpoints = std::move(custom_endpoints)](httplib::Request const &request, httplib::Response &response)
+                                            {
+                                                auto const endpoint_iterator = custom_endpoints.find(request.path);
+                                                if (endpoint_iterator == custom_endpoints.end())
+                                                {
+                                                    response.status = httplib::StatusCode::NotFound_404;
+                                                    return;
+                                                }
+
+                                                try
+                                                {
+                                                    std::string response_body = endpoint_iterator->second.callback();
+                                                    response.status = httplib::StatusCode::OK_200;
+                                                    response.set_content(std::move(response_body), endpoint_iterator->second.mime_type);
+                                                }
+                                                catch (...)
+                                                {
+                                                    response.status = httplib::StatusCode::InternalServerError_500;
+                                                }
+                                            });
+        }
+
+        if (!this->m_internal->m_server->bind_to_port(bind_host, valid_port))
             throw std::runtime_error("Failed to bind socket on " + bind_host + ":" + std::to_string(valid_port));
 
-        this->m_worker_thread = std::thread(
+        this->m_internal->m_worker_thread = std::thread(
             [this]()
             {
                 try
                 {
-                    this->m_server->listen_after_bind();
+                    this->m_internal->m_server->listen_after_bind();
                 }
                 catch (...)
                 {
                 }
-                this->m_server->decommission();
+                this->m_internal->m_server->decommission();
             });
 
-        this->m_server->wait_until_ready();
-        if (!this->m_server->is_running())
+        this->m_internal->m_server->wait_until_ready();
+        if (!this->m_internal->m_server->is_running())
         {
-            if (this->m_worker_thread.joinable())
+            if (this->m_internal->m_worker_thread.joinable())
             {
-                this->m_server->stop();
-                this->m_worker_thread.join();
+                this->m_internal->m_server->stop();
+                this->m_internal->m_worker_thread.join();
             }
-            throw std::runtime_error("Server failed to start listening on " + bind_host + ":" + std::to_string(valid_port));
+            throw std::runtime_error("Webserver failed to start listening on " + bind_host + ":" + std::to_string(valid_port));
         }
     }
 
-    Server::~Server()
+    Webserver::~Webserver()
     {
-        if (this->m_server)
+        if (this->m_internal)
         {
-            this->m_server->stop();
-            this->m_server->decommission();
+            if (this->m_internal->m_server)
+            {
+                this->m_internal->m_server->stop();
+                this->m_internal->m_server->decommission();
+            }
+            if (this->m_internal->m_worker_thread.joinable())
+                this->m_internal->m_worker_thread.join();
         }
-        if (this->m_worker_thread.joinable())
-            this->m_worker_thread.join();
     }
 } // namespace sss::webserver
