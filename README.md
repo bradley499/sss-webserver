@@ -20,7 +20,7 @@ sss-webserver -c cert.pem -k key.pem /path/to/directory
 ### C++
 
 ```cpp
-#include <sss/webserver.hpp>
+#include <sss/webserver/webserver.hpp>
 
 // HTTP (default port 8080 on 127.0.0.1)
 sss::webserver::Webserver server("/path/to/directory");
