@@ -7,7 +7,7 @@ endif()
 set(PROJECT_NAME sss-webserver)
 project(${PROJECT_NAME}
         LANGUAGES CXX
-        VERSION 0.5.0
+        VERSION 0.6.0
         DESCRIPTION "A lightweight embedded HTTP/HTTPS webserver")
 
 include(GNUInstallDirs)
@@ -97,7 +97,7 @@ target_compile_options(${LIBRARY_NAME} PRIVATE -Wall -Wextra -Wpedantic -Wold-st
 if (SSS_WEBSERVER_BUILD_EXECUTABLE)
     message("   Building ${PROJECT_NAME} as an executable (as well)")
     add_executable(${EXECUTABLE_NAME} src/main.cpp)
-    target_link_libraries(${EXECUTABLE_NAME} PRIVATE ${LIBRARY_NAME})
+    target_link_libraries(${EXECUTABLE_NAME} PRIVATE sss::webserver)
     target_compile_definitions(${EXECUTABLE_NAME} PRIVATE
                                SSS_WEBSERVER_VERSION_MAJOR=${${PROJECT_NAME}_VERSION_MAJOR}
                                SSS_WEBSERVER_VERSION_MINOR=${${PROJECT_NAME}_VERSION_MINOR}
@@ -119,7 +119,7 @@ if (SSS_WEBSERVER_BUILD_AS_SHARED_LIBRARY OR SSS_WEBSERVER_BUILD_AS_STATIC_LIBRA
     )
 endif()
 
-install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/include/
+install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/include/sss
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
 )
 

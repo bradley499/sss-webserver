@@ -2,7 +2,7 @@
 #error "CPPHTTPLIB_OPENSSL_SUPPORT must be defined when compiling webserver.cpp"
 #endif
 
-#include "sss/webserver.hpp"
+#include "sss/webserver/webserver.hpp"
 
 #include <cctype>
 #include <filesystem>
